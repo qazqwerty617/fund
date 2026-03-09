@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*$py.class
+funding_scanner.log
+*.log
+.vscode/
+.idea/
+venv/
+.env
