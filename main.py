@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timezone
 
 from config import (
-    TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
+    TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS,
     SCAN_INTERVAL_SECONDS, LOG_LEVEL
 )
 from notifier import TelegramNotifier
@@ -51,7 +51,7 @@ async def main():
     print(BANNER)
     logger.info("Запуск Funding Rate Scanner...")
     
-    notifier = TelegramNotifier(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+    notifier = TelegramNotifier(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS)
     scanner = FundingScanner(notifier)
     
     logger.info("Загрузка бирж...")

@@ -20,9 +20,9 @@ MAX_SIGNALS_PER_SCAN = 10
 class TelegramNotifier:
     """Отправка сигналов в Telegram с дедупликацией."""
     
-    def __init__(self, bot_token: str, chat_id: str):
+    def __init__(self, bot_token: str, chat_ids: list):
         self.bot = Bot(token=bot_token)
-        self.chat_id = chat_id
+        self.chat_ids = chat_ids if isinstance(chat_ids, list) else [chat_ids]
         self.sent_alerts: set = set()  # {(exchange, symbol, funding_timestamp)}
         self.signals_this_scan = 0
     
@@ -51,17 +51,6 @@ class TelegramNotifier:
     def format_signal(self, signal: dict) -> str:
         """
         Форматирование сигнала в красивое сообщение.
-        
-        signal = {
-            'exchange': 'binance',
-            'symbol': 'BTC/USDT:USDT',
-            'funding_rate_raw': -0.0234,
-            'funding_rate_pct': 2.34,
-            'max_leverage': 125,
-            'next_funding_time': 1709913600000,
-            'next_funding_datetime': '2026-03-09T16:00:00.000Z',
-            'minutes_until': 8.5,
-        }
         """
         rate = signal['funding_rate_raw']
         rate_pct = signal['funding_rate_pct']
@@ -105,7 +94,7 @@ class TelegramNotifier:
         self.signals_this_scan = 0
     
     async def send_signal(self, signal: dict) -> bool:
-        """Отправить сигнал в Telegram. Возвращает True если надо остановить отправку."""
+        """Отправить сигнал всем в Telegram. Возвращает True если надо остановить отправку из-за общего флуда."""
         exchange_id = signal['exchange']
         symbol = signal['symbol']
         funding_time = signal.get('next_funding_time')
@@ -123,28 +112,34 @@ class TelegramNotifier:
         self.signals_this_scan += 1
         
         message = self.format_signal(signal)
+        overall_stop = False
         
-        try:
-            await self.bot.send_message(
-                chat_id=self.chat_id,
-                text=message,
-                parse_mode=ParseMode.HTML
-            )
+        for chat_id in self.chat_ids:
+            try:
+                await self.bot.send_message(
+                    chat_id=chat_id,
+                    text=message,
+                    parse_mode=ParseMode.HTML
+                )
+                await asyncio.sleep(0.5)  # Небольшая пауза между получателями
+            except RetryAfter as e:
+                logger.warning(f"⏳ Telegram flood control для {chat_id}, ждём {e.retry_after} сек...")
+                overall_stop = True
+                break
+            except Exception as e:
+                logger.error(f"❌ Ошибка отправки в {chat_id}: {e}")
+                if "Flood control" in str(e):
+                    overall_stop = True
+                    break
+        
+        if not overall_stop:
             self.mark_sent(exchange_id, symbol, funding_time)
-            logger.info(f"✅ Сигнал отправлен: {exchange_id} {symbol} ({signal['funding_rate_pct']:.4f}%)")
-            await asyncio.sleep(1)  # Пауза между сообщениями
-        except RetryAfter as e:
-            logger.warning(f"⏳ Telegram flood control, ждём {e.retry_after} сек...")
-            return True  # Стоп — не пытаемся дальше
-        except Exception as e:
-            logger.error(f"❌ Ошибка отправки в Telegram: {e}")
-            if "Flood control" in str(e):
-                return True  # Стоп при флуде
+            logger.info(f"✅ Сигнал отправлен всем: {exchange_id} {symbol} ({signal['funding_rate_pct']:.4f}%)")
         
-        return False
+        return overall_stop
     
     async def send_startup_message(self):
-        """Отправить сообщение о запуске бота."""
+        """Отправить сообщение о запуске бота всем получателям."""
         from config import EXCHANGES, MIN_FUNDING_RATE, MIN_LEVERAGE, ALERT_MINUTES_BEFORE
         
         msg = (
@@ -159,12 +154,13 @@ class TelegramNotifier:
             f"⏳ Сканирование начато..."
         )
         
-        try:
-            await self.bot.send_message(
-                chat_id=self.chat_id,
-                text=msg,
-                parse_mode=ParseMode.HTML
-            )
-            logger.info("Стартовое сообщение отправлено")
-        except Exception as e:
-            logger.error(f"Ошибка отправки стартового сообщения: {e}")
+        for chat_id in self.chat_ids:
+            try:
+                await self.bot.send_message(
+                    chat_id=chat_id,
+                    text=msg,
+                    parse_mode=ParseMode.HTML
+                )
+                await asyncio.sleep(0.5)
+            except Exception as e:
+                logger.error(f"Ошибка отправки стартового сообщения в {chat_id}: {e}")
